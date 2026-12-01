@@ -1,5 +1,6 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[margin=0.95in]{geometry}
+\usepackage{tabularx,array}
 \usepackage{amsmath,amssymb,amsthm,booktabs,microtype}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={VANTA: Value-Aggregated Non-Softmax Token Attention},pdfauthor={Parv Sharma},pdfsubject={Preliminary research manuscript on tabular regression}}
@@ -15,12 +16,12 @@
 \begin{document}
 \maketitle
 \begin{abstract}
-We investigate a lightweight tabular regression architecture that aggregates scalar feature values through signed, asymmetric query--key interactions, without softmax or a dense value projection. Value-Aggregated Non-Softmax Token Attention (VANTA) uses an affine readout of a residual feature representation and permits exact associative aggregation in $\mathcal O(Fd)$ arithmetic for $F$ input features and latent width $d$. Smooth query--key normalization bounds individual interaction coefficients without bounding predictions. Across fifteen regression tasks, the normalized model exceeds an approximately parameter-matched multilayer perceptron in mean test $R^2$ on eight tasks, while boosted trees remain stronger overall. In a subsequent six-task study, validation-selected latent widths range from 8 to 64 and do not consistently improve test error over width 24. A small numerical-value transformation based on Gaussian error linear units reduces Concrete test RMSE by 7.09\% at fixed width, winning all six paired evaluations; gains on California Housing and White Wine are smaller. The three tasks with the highest numerical-feature proportions benefit on average, unlike the other three. These exploratory results suggest that the placement of additional capacity, rather than width alone, merits investigation; they do not establish a general model-selection rule or superiority to established tabular learners.
+We investigate a lightweight tabular regression architecture that aggregates scalar feature values through signed, asymmetric query--key interactions, without softmax or a dense value projection. Value-Aggregated Non-Softmax Token Attention (VANTA) uses an affine readout of a residual feature representation and permits exact associative aggregation in $\mathcal O(Fd)$ arithmetic for $F$ input features and latent width $d$. Smooth query--key normalization bounds individual interaction coefficients without bounding predictions. Across fifteen regression tasks, the normalized model exceeds an approximately parameter-matched multilayer perceptron in mean test $R^2$ on eight tasks, while boosted trees remain stronger overall. In a subsequent six-task study, validation-selected latent widths range from 8 to 64 and do not consistently improve test error over width 24. A small numerical-value transformation based on Gaussian error linear units reduces test RMSE for concrete compressive-strength prediction by 7.09\% at fixed width, winning all six paired evaluations; gains for California census-district house-value and white-wine quality prediction are smaller. The three tasks with the highest numerical-feature proportions benefit on average, unlike the other three. These exploratory results suggest that the placement of additional capacity, rather than width alone, merits investigation; they do not establish a general model-selection rule or superiority to established tabular learners.
 \end{abstract}
 \noindent\textbf{Keywords:} tabular regression; feature interactions; linear attention; low-rank factorization; numerical representations.
 
 \section{Introduction and related work}
-Structured interactions are a natural inductive bias for tabular learning. Factorization machines \cite{rendle2010fm}, attentional factorization machines \cite{xiao2017afm}, and deep cross networks \cite{wang2017dcn} learn interactions through distinct low-dimensional or explicit feature-crossing mechanisms. Transformer attention \cite{vaswani2017attention} provides another interaction mechanism, while associative linear attention \cite{katharopoulos2020linear} and the kernel interpretation of attention \cite{tsai2019transformer} motivate efficient factorizations. VANTA adapts the latter algebra to scalar-valued tabular features; the factorization itself is established prior work, not a novelty claim. Strong neural and tree-based tabular predictors \cite{gorishniy2021tabular,grinsztajn2022trees} motivate the empirical comparisons.
+Structured interactions are a natural inductive bias for tabular learning. Factorization machines \cite{rendle2010fm}, attentional factorization machines \cite{xiao2017afm}, and deep cross networks \cite{wang2017dcn} learn interactions through distinct low-dimensional or explicit feature-crossing mechanisms. Transformer attention \cite{vaswani2017attention} provides another interaction mechanism, while associative linear attention \cite{katharopoulos2020transformers} and the kernel interpretation of attention \cite{tsai2019transformer} motivate efficient factorizations. VANTA adapts the latter algebra to scalar-valued tabular features; the factorization itself is established prior work, not a novelty claim. Strong neural and tree-based tabular predictors \cite{gorishniy2021tabular,grinsztajn2022trees} motivate the empirical comparisons.
 
 The question addressed here is whether a compact, explicitly structured interaction operator can support competitive regression, and which architectural interventions improve its behavior. The contribution is a feature-wise, signed interaction formulation with a residual readout, an analysis of its representational constraints, and controlled empirical comparisons of normalization, latent width and nonlinear numerical values. The study is exploratory and concerns the evaluated implementations rather than universal guarantees about tabular data.
 
@@ -81,20 +82,53 @@ Each summand depends only on $x_i,x_j$; the direct branch is additive. For $i=j$
 The original unnormalized all-numerical R formulation is additionally polynomial of degree at most three, since each query and key is affine and $v_j=x_j$. Smooth normalization and GELU2 remove this polynomial-degree restriction but preserve the single-block pairwise structure. These properties identify a representational constraint; the experiments below do not establish that higher-order interactions cause any particular accuracy gap.
 
 \section{Empirical protocol}
-The initial Diamonds experiments use the original VANTA-R/G formulations and a fixed 80/10/10 split. Later studies use RN and public tabular regression tasks from the repository's dataset registry. Numerical imputation and standardization, categorical vocabularies and target normalization are fitted on training rows only; predictions are returned to the original target units for scoring. Models minimize squared error, with validation-based checkpoint selection. We report $R^2$, root mean squared error (RMSE) and mean absolute error (MAE). Normalized RMSE (NRMSE) divides RMSE by the training-target standard deviation.
+\subsection{Datasets}
+Table~\ref{tab:datasets} describes the complete fifteen-task panel after the fixed dataset filtering and feature selection. The prediction targets span retail pricing, housing, materials, chemistry, energy, mobility, insurance, automotive efficiency and education. Sample sizes range from 395 to 53,917; feature counts refer to original predictors before embedding or one-hot encoding. Wine quality and school grades are discrete scores treated as regression targets. Asterisks identify the six tasks also used in Experiment 6.
+\begin{table}[!t]
+\centering\small
+\caption{Dataset inventory: usable observations, numerical/categorical predictor counts and prediction targets with representative input characteristics.}
+\label{tab:datasets}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}p{0.25\linewidth}rr>{\raggedright\arraybackslash}X@{}}
+\toprule
+Dataset & Rows & Num./cat. & Target and input characteristics\\
+\midrule
+Diamonds* & 53,917 & 6/3 & Gemstone price; carat, dimensions, cut, color and clarity.\\
+Ames Housing* & 2,930 & 35/42 & Home sale price in Ames, Iowa; property size, condition and many categorical attributes.\\
+California Housing* & 20,640 & 8/1 & Median house value by census district; income, geographic and housing statistics, ocean proximity.\\
+NYC Airbnb & 48,884 & 7/3 & Listing price; location, room type, availability and review statistics; heavy-tailed target.\\
+Concrete strength* & 1,030 & 8/0 & Compressive strength; mixture components and curing age.\\
+Red Wine Quality & 1,599 & 11/0 & Sensory quality score; physicochemical measurements of red wine.\\
+White Wine Quality* & 4,898 & 11/0 & Sensory quality score; corresponding measurements of white wine.\\
+Medical Insurance & 1,338 & 3/3 & Medical insurance charges; age, BMI, children, smoking status, sex and region.\\
+Energy Efficiency & 768 & 8/0 & Building heating load; geometry, glazing and design variables.\\
+Bike Sharing* & 17,379 & 4/8 & Hourly bicycle rental count; weather and calendar variables.\\
+Avocado Prices & 18,249 & 9/2 & Average retail price; sales volumes, year, market region and product type.\\
+King County Housing & 21,613 & 17/1 & Residential sale price in King County, Washington; size, age, location and ZIP code.\\
+Auto MPG & 398 & 5/2 & Fuel economy in miles per gallon; engine characteristics, vehicle weight, model year and origin.\\
+Graduate Admissions & 500 & 7/0 & Recorded admission-chance score; examination scores, ratings and research indicator.\\
+Student Mathematics & 395 & 13/17 & Final mathematics grade; demographic, school and study-related attributes.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+The task registry specifies the public dataset versions and feature exclusions. Direct target proxies are excluded where applicable: the casual and registered rental counts in Bike Sharing, cooling load in Energy Efficiency, and earlier grades in Student Mathematics. Identifiers and other designated columns are removed according to the registry. The dataset inventory describes the actual benchmark representation, not the unfiltered source files.
+
+\subsection{Training and evaluation}
+The initial gemstone-price (Diamonds) experiments use the original VANTA-R/G formulations and a fixed 80/10/10 split. Later studies use RN and public tabular regression tasks from the repository's dataset registry. Numerical imputation and standardization, categorical vocabularies and target normalization are fitted on training rows only; predictions are returned to the original target units for scoring. Models minimize squared error, with validation-based checkpoint selection. We report $R^2$, root mean squared error (RMSE) and mean absolute error (MAE). Normalized RMSE (NRMSE) divides RMSE by the training-target standard deviation.
 
 The fifteen-task benchmark uses seeds 42--44, each varying partition and initialization jointly, with approximately 80/10/10 partitions (host-grouped for Airbnb). RN uses $d=24$; the embedding MLP is approximately parameter matched. XGBoost and CatBoost are validation-early-stopped reference configurations, not extensively tuned state-of-the-art estimates. The neural budget is at most 650 epochs with AdamW and batch size 128. The original wine benchmark uses random-row splits; the later wine studies instead group identical feature vectors to prevent their crossing partitions. Temporal tasks use random splits, not forecasting evaluations.
 
-Experiment 6 evaluates both RN and RNX-GELU2 on six tasks over $d\in\{4,8,16,24,32,48,64\}$. Search crosses two partition seeds (701, 702) with two initialization seeds (801, 802); the width minimizing mean validation NRMSE is selected independently for each task and family. Confirmation uses three different partition seeds (703--705) crossed with two new initializations (803, 804). The comparison includes RN at $d=24$, RN at its selected width, and RNX at that same width and its independently selected width. The common recipe uses AdamW, learning rate $10^{-3}$, weight decay $10^{-4}$, batch size 128, gradient clipping norm 1, maximum 650 epochs and patience 120. In total, 336 search and 120 confirmation fits completed; overlapping configurations were evaluated once. Repeated initializations do not constitute independent partitions.
+Experiment 6 evaluates both RN and RNX-GELU2 on Diamonds, Ames Housing, California Housing, White Wine Quality, Bike Sharing and Concrete strength over $d\in\{4,8,16,24,32,48,64\}$. Search crosses two partition seeds (701, 702) with two initialization seeds (801, 802); the width minimizing mean validation NRMSE is selected independently for each task and family. Confirmation uses three different partition seeds (703--705) crossed with two new initializations (803, 804). The comparison includes RN at $d=24$, RN at its selected width, and RNX at that same width and its independently selected width. The common recipe uses AdamW, learning rate $10^{-3}$, weight decay $10^{-4}$, batch size 128, gradient clipping norm 1, maximum 650 epochs and patience 120. In total, 336 search and 120 confirmation fits completed; overlapping configurations were evaluated once. Repeated initializations do not constitute independent partitions.
 
 \section{Results}
 \subsection{Learned interactions and numerical stability}
-The initial Diamonds experiment establishes the usefulness of learned interactions under its fixed split and optimization recipe. VANTA-R achieves test $R^2=0.97404$ with 1,450 trainable parameters, compared with 0.92445 after retraining without attention and 0.92927 with frozen query/key projections. The matched MLP and boosted trees nevertheless outperform R on that split. A single-run comparison is not sufficient to establish a general causal advantage of attention.
+The initial gemstone-price experiment (Diamonds) demonstrates the usefulness of learned interactions under its fixed split and optimization recipe. VANTA-R achieves test $R^2=0.97404$ with 1,450 trainable parameters, compared with 0.92445 after retraining without attention and 0.92927 with frozen query/key projections. The matched MLP and boosted trees nevertheless outperform R on that split. A single-run comparison is not sufficient to establish a general causal advantage of attention.
 
-The original R model produces a severe Ames extrapolation error: on seed 43, a property with target USD 183,850 is predicted at USD 2,059,981, and test $R^2$ falls to $-1.81892$. Under the original-budget three-seed RN study, the mean Ames $R^2$ is $0.85366\pm0.02222$ (sample SD). Both normalization and scaling change in this comparison; the isolated contribution of each is not identified. A subsequent tuned RN run still concentrates 56.51\% of test squared error in a single observation. Bounded coefficients improve control of the operator, but do not guarantee robustness of its output.
+The original R model produces a severe extrapolation error in Ames residential sale-price prediction: on seed 43, a property with target USD 183,850 is predicted at USD 2,059,981, and test $R^2$ falls to $-1.81892$. Under the original-budget three-seed RN study, the mean Ames Housing $R^2$ is $0.85366\pm0.02222$ (sample SD). Both normalization and scaling change in this comparison; the isolated contribution of each is not identified. A subsequent tuned RN run still concentrates 56.51\% of test squared error in a single observation. Bounded coefficients improve control of the operator, but do not guarantee robustness of its output.
 
 \subsection{Broad benchmark and width sensitivity}
-Across the fifteen-task benchmark, RN exceeds the matched MLP in mean test $R^2$ on eight tasks and in paired RMSE on 26 of 45 dataset--seed comparisons. Mean within-task ranks by mean $R^2$ are 3.13 (RN), 3.20 (MLP), 1.67 (XGBoost), and 2.00 (CatBoost). RN exceeds both tree means on two tasks (King County and Graduate Admissions); only King County is an overall first-place finish. Table~\ref{tab:broad} gives selected representative outcomes. The full evaluation does not establish broad superiority over boosting.
+Across the fifteen-task benchmark, RN exceeds the matched MLP in mean test $R^2$ on eight tasks and in paired RMSE on 26 of 45 dataset--seed comparisons. Mean within-task ranks by mean $R^2$ are 3.13 (RN), 3.20 (MLP), 1.67 (XGBoost), and 2.00 (CatBoost). RN exceeds both tree means on two tasks (King County Housing and Graduate Admissions); only King County Housing is an overall first-place finish. Table~\ref{tab:broad} gives selected representative outcomes. The full evaluation does not establish broad superiority over boosting.
 \begin{table}[htbp]
 \centering\small
 \caption{Representative mean test $R^2$ from the fifteen-task benchmark (three seeds per model). Full task results are recorded in the repository.}
@@ -104,15 +138,15 @@ Across the fifteen-task benchmark, RN exceeds the matched MLP in mean test $R^2$
 Dataset & RN & Matched MLP & XGBoost & CatBoost\\
 \midrule
 Diamonds & .9786 & .9814 & .9824 & .9821\\
-King County & .9055 & .8959 & .9039 & .9014\\
-Energy efficiency & .9939 & .9599 & .9991 & .9984\\
-Concrete & .8536 & .8567 & .9169 & .9071\\
-White Wine & .3734 & .3837 & .5393 & .4522\\
+King County Housing & .9055 & .8959 & .9039 & .9014\\
+Energy Efficiency & .9939 & .9599 & .9991 & .9984\\
+Concrete strength & .8536 & .8567 & .9169 & .9071\\
+White Wine Quality & .3734 & .3837 & .5393 & .4522\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-A feature-vector audit of Red and White Wine finds that approximately 28.8\% and 34.9\% of rows belong to repeated predictor groups, respectively. On the historical splits, 20.8\% and 28.2\% of test rows have identical predictors in training, on average. A group-disjoint width study instead selects the smallest width within 1\% of the best validation NRMSE. It selects $d=4$ on both tasks (numerical validation minima at $d=48$ and $d=64$); confirmation over three partitions and three initializations yields mean RMSE 0.5869 versus 0.5947 on Red Wine and 0.6975 versus 0.6977 on White Wine, for $d=4$ versus $24$. Parameters decrease from 1,069 to 189. This is evidence of local parameter efficiency, not a global optimal-width claim. The original tree gap cannot be attributed to duplicate overlap without a matched group-disjoint tree comparison.
+A feature-vector audit of the Red and White Wine Quality datasets finds that approximately 28.8\% and 34.9\% of rows belong to repeated predictor groups, respectively. On the historical splits, 20.8\% and 28.2\% of test rows have identical predictors in training, on average. A group-disjoint width study instead selects the smallest width within 1\% of the best validation NRMSE. It selects $d=4$ on both tasks (numerical validation minima at $d=48$ and $d=64$); confirmation over three partitions and three initializations yields mean RMSE 0.5869 versus 0.5947 on Red Wine and 0.6975 versus 0.6977 on White Wine, for $d=4$ versus $24$. Parameters decrease from 1,069 to 189. This is evidence of local parameter efficiency, not a global optimal-width claim. The original tree gap cannot be attributed to duplicate overlap without a matched group-disjoint tree comparison.
 
 \subsection{Placement of capacity: the six-task ablation}
 Table~\ref{tab:ex6} reports the accuracy-first selections and paired confirmation changes. The selected RN widths vary by task; four reach the upper tested boundary of 64. Selecting width does not consistently reduce test RMSE, even among all-numerical datasets. The fixed-width value-map comparison isolates the numerical-value intervention from changing $d$.
@@ -124,40 +158,35 @@ Table~\ref{tab:ex6} reports the accuracy-first selections and paired confirmatio
 \toprule
 Dataset & Num./cat. & RN $d$ & RNX $d$ & Width (\%) & GELU2 (\%)\\
 \midrule
-Concrete & 8/0 & 64 & 64 & +1.02 & $-7.09$\\
-White Wine & 11/0 & 32 & 48 & +0.91 & $-0.54$\\
-California & 8/1 & 64 & 64 & $-0.57$ & $-0.76$\\
+Concrete strength & 8/0 & 64 & 64 & +1.02 & $-7.09$\\
+White Wine Quality & 11/0 & 32 & 48 & +0.91 & $-0.54$\\
+California Housing & 8/1 & 64 & 64 & $-0.57$ & $-0.76$\\
 Diamonds & 6/3 & 64 & 64 & $-0.50$ & +0.71\\
-Ames & 35/42 & 64 & 64 & $-2.48$ & +0.89\\
+Ames Housing & 35/42 & 64 & 64 & $-2.48$ & +0.89\\
 Bike Sharing & 4/8 & 8 & 24 & $-0.04$ & +0.04\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The strongest result is Concrete: increasing RN width from 24 to 64 increases parameters from 778 to 2,058, yet worsens mean paired RMSE by 1.02\%. Adding GELU2 at width 64 adds only 48 parameters, lowers mean RMSE from 5.650 to 5.253, and improves mean $R^2$ from 0.8841 to 0.9000. All six paired runs favor GELU2. California also favors GELU2 in all six runs, but by a smaller margin. On White Wine, independently selecting RNX width 48 yields a 1.33\% mean paired RMSE reduction versus RN at width 32; that contrast changes both the value map and width.
+The strongest result is concrete compressive-strength prediction: increasing RN width from 24 to 64 increases parameters from 778 to 2,058, yet worsens mean paired RMSE by 1.02\%. Adding GELU2 at width 64 adds only 48 parameters, lowers mean RMSE from 5.650 to 5.253, and improves mean $R^2$ from 0.8841 to 0.9000. All six paired runs favor GELU2. California Housing also favors GELU2 in all six runs, but by a smaller margin. On White Wine, independently selecting RNX width 48 yields a 1.33\% mean paired RMSE reduction versus RN at width 32; that contrast changes both the value map and width.
 
-The three tasks with the highest numerical-feature proportions exhibit favorable mean fixed-width GELU2 effects; the other three do not. This is a descriptive, post-hoc association across six tasks, not a validated threshold or causal effect of the numerical-feature fraction. In particular, GELU2 worsens mean error on Diamonds and Ames despite its added capacity. Thus the evidence supports investigating where capacity is added, rather than treating wider projections or nonlinear values as universally beneficial.
+The three tasks with the highest numerical-feature proportions exhibit favorable mean fixed-width GELU2 effects; the other three do not. This is a descriptive, post-hoc association across six tasks, not a validated threshold or causal effect of the numerical-feature fraction. In particular, GELU2 worsens mean error on gemstone pricing and Ames Housing despite its added capacity. Thus the evidence supports investigating where capacity is added, rather than treating wider projections or nonlinear values as universally beneficial.
 
 \section{Discussion and limitations}
 The single-block formulation has a precise pairwise interaction structure and retains an inexpensive associative aggregation. Its affine head is linear in the learned residual representation, not in the original inputs. The effectiveness of a different readout is not evaluated here.
 
-Learning curves caution against interpreting the GELU2 result solely as a representational advantage. For example, on Concrete partition 703 and initialization 803 at width 64, RN and RNX validation RMSEs at epoch 100 are 6.656 and 6.069; their selected checkpoints reach 5.411 and 5.091, respectively. The initial gap narrows while remaining favorable to RNX. Concrete and California confirmation fits reach the 650-epoch cap. Finite-budget accuracy can reflect optimization dynamics as well as the represented function family. The experiment does not separate these mechanisms or establish the best possible width beyond its finite grid.
+Learning curves caution against interpreting the GELU2 result solely as a representational advantage. For example, on Concrete strength partition 703 and initialization 803 at width 64, RN and RNX validation RMSEs at epoch 100 are 6.656 and 6.069; their selected checkpoints reach 5.411 and 5.091, respectively. The initial gap narrows while remaining favorable to RNX. Concrete strength and California Housing confirmation fits reach the 650-epoch cap. Finite-budget accuracy can reflect optimization dynamics as well as the represented function family. The experiment does not separate these mechanisms or establish the best possible width beyond its finite grid.
 
 All tasks were used during architecture development. New random seeds reduce dependence on particular partitions but do not create untouched external datasets. The number of independent partitions and tasks is limited, and reported averages and win counts are descriptive rather than significance tests. Tree configurations have different optimization and complexity budgets; the wine group-disjoint results must not be directly compared with historical random-row tree scores. Attention coefficients and algebraic prediction contributions are not causal feature importance. The results concern the present model and protocols, not universal regression performance or production readiness.
 
 \section{Conclusion}
-VANTA implements compact signed feature interactions with exact associative aggregation. Normalizing projections constrains interaction scores but leaves output robustness unresolved. The fifteen-task comparison establishes a competitive reference relative to a matched MLP, with a persistent aggregate deficit to boosted trees. The six-task width and value study finds no universal width improvement and a particularly clear finite-budget benefit from numerical-value nonlinearity on Concrete. Taken together, these findings identify the allocation of representational capacity and optimization as central questions for this architecture, without establishing a general dataset-to-configuration rule.
+VANTA implements compact signed feature interactions with exact associative aggregation. Normalizing projections constrains interaction scores but leaves output robustness unresolved. The fifteen-task comparison establishes a competitive reference relative to a matched MLP, with a persistent aggregate deficit to boosted trees. The six-task width and value study finds no universal width improvement and a particularly clear finite-budget benefit from numerical-value nonlinearity on concrete compressive-strength prediction. Taken together, these findings identify the allocation of representational capacity and optimization as central questions for this architecture, without establishing a general dataset-to-configuration rule.
 
 \paragraph{Code and reproducibility.} Implementations, dataset registry, experimental protocols, and historical numerical records are available at \url{https://github.com/parv-sr/VANTA}. The six-task findings are derived from Experiment 6's exported per-fit metrics and paired summaries; learning-curve examples are drawn from its recorded evaluations. Raw datasets are obtained from the public sources specified in the registry. The manuscript does not report new training runs. ChatGPT and Codex assisted with code development; ChatGPT assisted with manuscript revision.
 
-\begin{thebibliography}{99}
-\bibitem{rendle2010fm} S. Rendle. Factorization Machines. \emph{IEEE ICDM}, 2010. \url{https://doi.org/10.1109/ICDM.2010.127}.
-\bibitem{xiao2017afm} J. Xiao et al. Attentional Factorization Machines: Learning the Weight of Feature Interactions via Attention Networks. \emph{IJCAI}, 2017. \url{https://doi.org/10.24963/ijcai.2017/435}.
-\bibitem{wang2017dcn} R. Wang, B. Fu, G. Fu, and M. Wang. Deep \& Cross Network for Ad Click Predictions. \emph{ADKDD}, 2017. \url{https://arxiv.org/abs/1708.05123}.
-\bibitem{vaswani2017attention} A. Vaswani et al. Attention Is All You Need. \emph{NeurIPS}, 2017.
-\bibitem{katharopoulos2020linear} A. Katharopoulos, A. Vyas, N. Pappas, and F. Fleuret. Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention. \emph{ICML}, 2020. \url{https://proceedings.mlr.press/v119/katharopoulos20a.html}.
-\bibitem{tsai2019transformer} Y.-H. H. Tsai, S. Bai, M. Yamada, L.-P. Morency, and R. Salakhutdinov. Transformer Dissection: A Unified Understanding of Transformer's Attention via the Lens of Kernel. \emph{EMNLP-IJCNLP}, 2019. \url{https://arxiv.org/abs/1908.11775}.
-\bibitem{gorishniy2021tabular} Y. Gorishniy, I. Rubachev, V. Khrulkov, and A. Babenko. Revisiting Deep Learning Models for Tabular Data. \emph{NeurIPS}, 2021. \url{https://arxiv.org/abs/2106.11959}.
-\bibitem{grinsztajn2022trees} L. Grinsztajn, E. Oyallon, and G. Varoquaux. Why Do Tree-Based Models Still Outperform Deep Learning on Typical Tabular Data? \emph{NeurIPS}, 2022. \url{https://arxiv.org/abs/2207.08815}.
-\end{thebibliography}
+\begingroup
+\small
+\bibliographystyle{unsrturl}
+\bibliography{references}
+\endgroup
 \end{document}
