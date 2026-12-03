@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import math
+import sys
 from pathlib import Path
 
 import torch
@@ -14,6 +15,7 @@ _spec = importlib.util.spec_from_file_location(
 if _spec is None or _spec.loader is None:
     raise ImportError("Cannot import RN")
 _module = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _module
 _spec.loader.exec_module(_module)
 RN = _module.NormalizedFeatureAttentionRegressor
 
